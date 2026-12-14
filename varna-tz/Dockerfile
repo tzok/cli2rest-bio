@@ -2,6 +2,9 @@ ARG CLI2REST_BASE=ghcr.io/tzok/cli2rest:latest
 
 FROM maven:3.9-eclipse-temurin-17 AS builder
 
+# Keep resolution off Maven Central's rate-limited path (see maven-settings.xml).
+COPY maven-settings.xml /root/.m2/settings.xml
+
 ARG VARNA_TZ_VERSION=master
 
 ADD https://github.com/tzok/varna-tz.git#${VARNA_TZ_VERSION} /varna-tz
