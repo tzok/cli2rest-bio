@@ -122,6 +122,37 @@ class LoadJsonDataTest(unittest.TestCase):
                 }
             )
 
+    def test_nucleotide_colours_are_normalised_and_validated(self):
+        data = self._load(
+            {
+                "sequence": "GCAUUGC",
+                "top": [],
+                "bottom": [],
+                "nucleotide_colors": {"1": "rgb(255, 0, 0)", "7": "#abc"},
+            }
+        )
+        self.assertEqual(
+            data["nucleotide_colors"],
+            {"1": "#ff0000", "7": "#abc"},
+        )
+
+    def test_invalid_nucleotide_colour_position_or_colour_is_rejected(self):
+        for bad_colors in (
+            {"0": "#000000"},
+            {"8": "#000000"},
+            {"not-a-position": "#000000"},
+            {"1": 123},
+        ):
+            with self.assertRaises(ValueError):
+                self._load(
+                    {
+                        "sequence": "GCAUUGC",
+                        "top": [],
+                        "bottom": [],
+                        "nucleotide_colors": bad_colors,
+                    }
+                )
+
 
 class GeneratedScriptTest(unittest.TestCase):
     """Checks the R script that would be written, without running R."""
@@ -162,6 +193,24 @@ class GeneratedScriptTest(unittest.TestCase):
         self.assertNotIn("rgb(", script)
         self.assertIn('"#808080"', script)
         self.assertIn('"#00000080"', script)
+
+    def test_nucleotide_colours_drive_text_colours_and_neutral_palette(self):
+        script = self._generated_script(
+            {
+                "sequence": "GCAUUGC",
+                "title": "",
+                "top": [],
+                "bottom": [],
+                "nucleotide_colors": {"1": "#1a1a1a", "7": "#d6271d"},
+            }
+        )
+        self.assertIn("nucleotide_text_colors <- c(\"#1a1a1a\",", script)
+        self.assertIn('"#d6271d"', script)
+        self.assertIn("text.col=nucleotide_text_colors", script)
+        self.assertIn("palette=rep('#ffffff', 7)", script)
+        self.assertNotIn("text.col=nucleotide_text_colors", self._generated_script(
+            {"sequence": "GCAUUGC", "title": "", "top": [], "bottom": []}
+        ))
 
 
 if __name__ == "__main__":

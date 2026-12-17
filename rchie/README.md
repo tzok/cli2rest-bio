@@ -48,6 +48,7 @@ The `wrapper.py` script inside the container expects a single JSON file as input
 {
   "sequence": "YOUR_RNA_SEQUENCE_STRING",
   "title": "Optional Title for the Plot",
+  "nucleotide_colors": {"1": "#1a1a1a", "2": "#f2a900", "3": "#d6271d"},
   "top": [
     {"i": 1, "j": 10, "color": "red"},
     {"i": 2, "j": 9, "color": "blue"}
@@ -65,6 +66,7 @@ The `wrapper.py` script inside the container expects a single JSON file as input
 
 -   `sequence` (string, required): The RNA sequence.
 -   `title` (string, optional): An optional title for the generated plot. If omitted, "sequence" will be used.
+-   `nucleotide_colors` (object, optional): A mapping from 1-based sequence positions to colors for the nucleotide letters. When provided, the sequence grid uses a neutral white background so the per-nucleotide colors are readable; base-pair arc colors are unchanged.
 -   `top` (list of objects, required): A list of interaction objects for the top arc diagram.
 -   `bottom` (list of objects, required): A list of interaction objects for the bottom arc diagram.
 
