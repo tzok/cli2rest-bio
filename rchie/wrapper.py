@@ -18,6 +18,7 @@ class RchieData(TypedDict):
     title: Optional[str]  # New optional title field
     top: List[Interaction]
     bottom: List[Interaction]
+    nucleotide_colors: Optional[Dict[str, str]]
 
 
 # R only accepts colour names, "#rgb"/"#rrggbb" and "#rrggbbaa". CSS functional
@@ -132,6 +133,33 @@ def load_json_data(file_path: str) -> RchieData:
                             f"{color_val!r}. Must be a string or null."
                         )
                     interaction["color"] = to_r_color(color_val)
+
+        nucleotide_colors = data.get("nucleotide_colors")
+        if nucleotide_colors is not None:
+            if not isinstance(nucleotide_colors, dict):
+                raise ValueError(
+                    "'nucleotide_colors' must be an object mapping 1-based positions to colors."
+                )
+            sequence_length = len(data["sequence"])
+            normalized_nucleotide_colors: Dict[str, str] = {}
+            for raw_pos, raw_color in nucleotide_colors.items():
+                try:
+                    pos = int(raw_pos)
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        f"Invalid nucleotide_colors position {raw_pos!r}. Must be a positive integer."
+                    )
+                if pos < 1 or pos > sequence_length:
+                    raise ValueError(
+                        f"nucleotide_colors position {pos} is out of range for sequence length {sequence_length}."
+                    )
+                if not isinstance(raw_color, str):
+                    raise ValueError(
+                        f"nucleotide_colors[{raw_pos!r}] has invalid color value {raw_color!r}. Must be a string."
+                    )
+                normalized_nucleotide_colors[str(pos)] = to_r_color(raw_color)
+            data["nucleotide_colors"] = normalized_nucleotide_colors
+
         return data
     except FileNotFoundError:
         print(f"Error: File not found at {file_path}")
@@ -212,6 +240,17 @@ def process_rchie_data(rchie_data: RchieData) -> None:
     # Use title for FASTA header, default to "sequence" if not present or empty
     fasta_header = rchie_data.get("title") or "sequence"
     output_pdf_path = "rchie_output.pdf"  # Output PDF file path
+    nucleotide_colors = rchie_data.get("nucleotide_colors")
+    nucleotide_text_colors_r: Optional[str] = None
+    if nucleotide_colors is not None:
+        default_color = "#111827"
+        per_position_colors = [
+            nucleotide_colors.get(str(pos), default_color)
+            for pos in range(1, len(sequence) + 1)
+        ]
+        nucleotide_text_colors_r = "c(" + ",".join(
+            f'"{color}"' for color in per_position_colors
+        ) + ")"
 
     r_script_lines = [
         "library(R4RNA)",
@@ -265,7 +304,21 @@ def process_rchie_data(rchie_data: RchieData) -> None:
             "sequence_for_plot <- as.character(fasta_data[[1]])",
             "",
             # Use the hardcoded PDF path variable
-            "plotDoubleCovariance(helix1, helix2, top.msa=sequence_for_plot, bot.msa=NA, main.title=sequence_name, add=FALSE, grid=TRUE, legend=FALSE, scale=FALSE, text=TRUE, lwd=3, pdf=output_pdf_r_path)",
+        ]
+    )
+    if nucleotide_text_colors_r is not None:
+        r_script_lines.extend(
+            [
+                f"nucleotide_text_colors <- {nucleotide_text_colors_r}",
+                "plotDoubleCovariance(helix1, helix2, top.msa=sequence_for_plot, bot.msa=NA, main.title=sequence_name, add=FALSE, grid=TRUE, legend=FALSE, scale=FALSE, text=TRUE, lwd=3, text.col=nucleotide_text_colors, palette=rep('#ffffff', 7), pdf=output_pdf_r_path)",
+            ]
+        )
+    else:
+        r_script_lines.append(
+            "plotDoubleCovariance(helix1, helix2, top.msa=sequence_for_plot, bot.msa=NA, main.title=sequence_name, add=FALSE, grid=TRUE, legend=FALSE, scale=FALSE, text=TRUE, lwd=3, pdf=output_pdf_r_path)"
+        )
+    r_script_lines.extend(
+        [
             "",
             "print(paste('Generated PDF:', output_pdf_r_path))",
         ]
