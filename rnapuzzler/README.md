@@ -6,7 +6,9 @@ This directory contains the configuration and wrapper script to run RNApuzzler (
 
 RNApuzzler is a layout algorithm for RNA secondary structure visualization, available as part of the [ViennaRNA](https://www.tbi.univie.ac.at/RNA/) package. It produces publication-quality SVG diagrams of RNA structures using a puzzle-piece layout.
 
-The wrapper accepts a JSON input describing RNA strands with extended dot-bracket notation and optional non-canonical interactions/stackings, generates an SVG with the `RNAplot` CLI using the RNApuzzler layout, and post-processes it (colored interaction lines, Leontis–Westhof edge symbols, stacking arrowheads, missing residue markers, strand boundary gaps, CSS cleanup). The final SVG is optimized with `svgcleaner`.
+The wrapper accepts a JSON input describing RNA strands with extended dot-bracket notation and optional non-canonical interactions/stackings, generates an SVG with the `RNAplot` CLI using the RNApuzzler layout, and post-processes it (backbone, colored interaction lines, Leontis–Westhof edge symbols, stacking arrowheads, missing residue markers, strand boundary gaps, CSS cleanup). The backbone preserves RNApuzzler's original curved loop geometry from RNAplot's SVG output (re-styled per theme) instead of approximating loops with straight segments. The final SVG is optimized with `svgcleaner`.
+
+Four built-in themes are available via the `theme` field: `classic` (default), `halo`, `minimal`, and `mono`.
 
 The container installs ViennaRNA from the official prebuilt Debian packages published by the ViennaRNA project.
 
@@ -40,6 +42,7 @@ This command will:
 
 ```json
 {
+  "theme": "classic",
   "bp_style": "lw",
   "stacking_arrow_placement": "centered",
   "strands": [
@@ -63,6 +66,11 @@ This command will:
 
 ### Fields
 
+- **`theme`** (string, optional, default `"classic"`): Visual preset. Controls backbone/nucleotide marker styling, labels, numbering defaults, and neutral colors. Supplied interaction and nucleotide colors are preserved (converted to midtone grayscale in `mono`).
+  - `"classic"` — white circles with thin outlines and base letters, gray backbone, numbering off by default.
+  - `"halo"` — backbone and base-pair rungs with nucleotide letters and white glyph halos; no circles or numbering.
+  - `"minimal"` — backbone and base-pair rungs only; no circles, letters, or numbering.
+  - `"mono"` — print-friendly grayscale: dark neutral line art, thin circle outlines, midtone grayscale data colors.
 - **`bp_style`** (string, optional): Default style for `lw`-annotated interactions.
   - `"lw"` (default) — line + Leontis–Westhof symbol(s) next to each other.
   - `"lw_alt"` — joined/nested symbols (e.g. square inside a circle).
@@ -89,7 +97,8 @@ This command will:
 - **`stacking_arrow_placement`** (string, optional): Position of stacking chevrons.
   - `"centered"` (default), `"first-partner"`, `"second-partner"`, `"both-partners"`, `"opposing-partners"`.
 - **`stacking_arrow_gap`** (number, optional): Inward offset from the default arrowhead position. Positive values move the arrowhead toward the other residue.
-- **`draw_backbone`** (boolean, optional, default `false`): When `true`, draw backbone line segments connecting consecutive nucleotides within each strand. The original RNApuzzler backbone is always removed; this flag controls whether a clean per-strand backbone is redrawn in its place.
+- **`draw_backbone`** (boolean, optional, default `true`): Draw backbone line segments connecting consecutive nucleotides within each strand. The original RNApuzzler backbone is always removed; this flag controls whether a clean per-strand backbone is redrawn in its place.
+- **`num_period`** (integer, optional): Number every N-th residue (plus first/last of each strand); `0` disables numbering. Defaults to `0` for all themes; pass a positive value to enable it.
 - **`debug`** (boolean, optional, default `false`): When `true`, bypass inkscape cropping and svgcleaner optimization — write the post-processed SVG directly as `clean.svg`. Useful for debugging SVG structure.
 
 ### Leontis–Westhof symbols

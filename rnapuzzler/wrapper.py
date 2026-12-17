@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import argparse
+import copy
 import json
 import math
 import os
@@ -153,7 +154,123 @@ class PuzzlerInput(TypedDict):
     stacking_arrow_placement: Optional[str]
     stacking_arrow_gap: Optional[float]
     draw_backbone: Optional[bool]
+    theme: Optional[str]
     debug: Optional[bool]
+
+
+@dataclass(frozen=True)
+class ThemeSpec:
+    name: str
+    backbone_color: str
+    backbone_width: float  # local RNAplot coordinate units
+    draw_circles: bool
+    circle_fill: str
+    circle_stroke: str
+    circle_stroke_width: float  # local units
+    show_nucleotide_labels: bool
+    nucleotide_text_color: str
+    nucleotide_font_size: float  # local units
+    nucleotide_text_weight: str = "400"
+    nucleotide_text_halo_color: Optional[str] = None
+    nucleotide_text_halo_width: float = 0.0  # local units
+    canonical_bp_color: str = "#c0c0c0"
+    basepair_width: float = 1.2  # local units
+    interaction_width: float = 1.3  # local units for stroke_width == 2
+    grayscale_data_colors: bool = False
+    apply_nucleotide_colors_to_circles: bool = True
+    apply_nucleotide_colors_to_backbone: bool = False
+    default_num_period: int = 0
+    number_color: str = "#555555"
+    number_stroke_width: float = 0.7  # local units
+
+
+THEMES: Dict[str, ThemeSpec] = {
+    "classic": ThemeSpec(
+        name="classic",
+        backbone_color="#8a8a8a",
+        backbone_width=1.4,
+        draw_circles=True,
+        circle_fill="#ffffff",
+        circle_stroke="#8b95a1",
+        circle_stroke_width=0.75,
+        show_nucleotide_labels=True,
+        nucleotide_text_color="#172026",
+        nucleotide_font_size=10.5,
+        canonical_bp_color="#c0c0c0",
+        basepair_width=1.2,
+        interaction_width=1.3,
+        grayscale_data_colors=False,
+        apply_nucleotide_colors_to_circles=True,
+        apply_nucleotide_colors_to_backbone=False,
+        default_num_period=0,
+        number_color="#555555",
+    ),
+    "halo": ThemeSpec(
+        name="halo",
+        backbone_color="#5f6b73",
+        backbone_width=1.4,
+        draw_circles=False,
+        circle_fill="#ffffff",
+        circle_stroke="#777777",
+        circle_stroke_width=0.75,
+        show_nucleotide_labels=True,
+        nucleotide_text_color="#172026",
+        nucleotide_font_size=11.0,
+        nucleotide_text_weight="500",
+        nucleotide_text_halo_color="#ffffff",
+        nucleotide_text_halo_width=3.2,
+        canonical_bp_color="#9aa3aa",
+        basepair_width=1.2,
+        interaction_width=1.3,
+        grayscale_data_colors=False,
+        apply_nucleotide_colors_to_circles=False,
+        apply_nucleotide_colors_to_backbone=False,
+        default_num_period=0,
+        number_color="#555555",
+    ),
+    "minimal": ThemeSpec(
+        name="minimal",
+        backbone_color="#5f6b73",
+        backbone_width=1.4,
+        draw_circles=False,
+        circle_fill="#ffffff",
+        circle_stroke="#777777",
+        circle_stroke_width=0.75,
+        show_nucleotide_labels=False,
+        nucleotide_text_color="#333333",
+        nucleotide_font_size=11.0,
+        canonical_bp_color="#9aa3aa",
+        basepair_width=1.2,
+        interaction_width=1.3,
+        grayscale_data_colors=False,
+        apply_nucleotide_colors_to_circles=False,
+        apply_nucleotide_colors_to_backbone=True,
+        default_num_period=0,
+        number_color="#555555",
+    ),
+    "mono": ThemeSpec(
+        name="mono",
+        backbone_color="#3f4750",
+        backbone_width=1.2,
+        draw_circles=True,
+        circle_fill="#ffffff",
+        circle_stroke="#4b5563",
+        circle_stroke_width=0.65,
+        show_nucleotide_labels=True,
+        nucleotide_text_color="#111827",
+        nucleotide_font_size=11.0,
+        canonical_bp_color="#667085",
+        basepair_width=1.0,
+        interaction_width=1.1,
+        grayscale_data_colors=True,
+        apply_nucleotide_colors_to_circles=True,
+        apply_nucleotide_colors_to_backbone=False,
+        default_num_period=0,
+        number_color="#333333",
+    ),
+}
+DEFAULT_THEME = "classic"
+SVG_OUTPUT_SCALE = 3.0
 
 
 @dataclass(frozen=True)
@@ -222,6 +339,84 @@ def color_to_svg(color_str: str) -> str:
     g = int(round(float(parts[1]) * 255))
     b = int(round(float(parts[2]) * 255))
     return f"rgb({r},{g},{b})"
+
+
+def _parse_svg_rgb(color: str) -> Optional[Tuple[int, int, int]]:
+    value = color.strip()
+    if value.startswith("#"):
+        hex_value = value[1:]
+        if len(hex_value) == 3:
+            hex_value = "".join(ch * 2 for ch in hex_value)
+        if len(hex_value) == 6:
+            try:
+                return (
+                    int(hex_value[0:2], 16),
+                    int(hex_value[2:4], 16),
+                    int(hex_value[4:6], 16),
+                )
+            except ValueError:
+                return None
+    if value.startswith("rgb(") and value.endswith(")"):
+        parts = [part.strip() for part in value[4:-1].split(",")]
+        if len(parts) == 3:
+            try:
+                return tuple(max(0, min(255, int(round(float(p))))) for p in parts)  # type: ignore[return-value]
+            except ValueError:
+                return None
+    return None
+
+
+def theme_color(color_str: str, theme: ThemeSpec) -> str:
+    svg_color = color_to_svg(color_str)
+    if not theme.grayscale_data_colors:
+        return svg_color
+    rgb = _parse_svg_rgb(svg_color)
+    if rgb is None:
+        return svg_color
+    r, g, b = rgb
+    luminance = 0.299 * r + 0.587 * g + 0.114 * b
+    gray = int(round(40 + (luminance / 255.0) * 120))
+    return f"#{gray:02x}{gray:02x}{gray:02x}"
+
+
+def _linear_channel(value: int) -> float:
+    channel = value / 255.0
+    if channel <= 0.04045:
+        return channel / 12.92
+    return ((channel + 0.055) / 1.055) ** 2.4
+
+
+def _relative_luminance(rgb: Tuple[int, int, int]) -> float:
+    r, g, b = rgb
+    return (
+        0.2126 * _linear_channel(r)
+        + 0.7152 * _linear_channel(g)
+        + 0.0722 * _linear_channel(b)
+    )
+
+
+def _contrast_ratio(rgb1: Tuple[int, int, int], rgb2: Tuple[int, int, int]) -> float:
+    l1 = _relative_luminance(rgb1)
+    l2 = _relative_luminance(rgb2)
+    lighter = max(l1, l2)
+    darker = min(l1, l2)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def readable_text_fill(
+    fill_color: str,
+    dark_text: str,
+    light_text: str = "#ffffff",
+) -> str:
+    """Pick whichever of dark/light text has better contrast on fill_color."""
+    fill_rgb = _parse_svg_rgb(fill_color)
+    dark_rgb = _parse_svg_rgb(dark_text)
+    light_rgb = _parse_svg_rgb(light_text)
+    if fill_rgb is None or dark_rgb is None or light_rgb is None:
+        return dark_text
+    if _contrast_ratio(fill_rgb, light_rgb) > _contrast_ratio(fill_rgb, dark_rgb):
+        return light_text
+    return dark_text
 
 
 def parse_lw(lw: str) -> Optional[Tuple[bool, str, str]]:
@@ -319,6 +514,16 @@ def load_and_validate_json(file_path: str) -> PuzzlerInput:
         data["draw_backbone"], bool
     ):
         raise ValueError("'draw_backbone' must be a boolean.")
+
+    if data.get("theme") is not None:
+        if not isinstance(data["theme"], str) or data["theme"].lower() not in THEMES:
+            raise ValueError(
+                f"Invalid theme '{data['theme']}'. Allowed: {sorted(THEMES)}."
+            )
+
+    if data.get("num_period") is not None:
+        if not isinstance(data["num_period"], int) or data["num_period"] < 0:
+            raise ValueError("'num_period' must be a non-negative integer.")
 
     if data.get("debug") is not None and not isinstance(data["debug"], bool):
         raise ValueError("'debug' must be a boolean.")
@@ -657,6 +862,7 @@ def update_css_styles(root: etree._Element) -> None:
 
 def center_nucleotide_labels(
     seq_group: etree._Element,
+    theme: ThemeSpec,
     nucleotide_colors: Optional[Dict[str, str]] = None,
     missing_res_numbers: Optional[List[int]] = None,
     phantom_positions: Optional[Set[int]] = None,
@@ -665,25 +871,39 @@ def center_nucleotide_labels(
         del seq_group.attrib["transform"]
     seq_group.set("text-anchor", "middle")
     seq_group.set("dominant-baseline", "central")
-    seq_group.set("fill", "#333333")
+    seq_group.set("fill", theme.nucleotide_text_color)
     seq_group.set("font-family", "sans-serif")
+    seq_group.set("font-size", f"{theme.nucleotide_font_size:.3f}")
+    seq_group.set("font-weight", theme.nucleotide_text_weight)
+
+    if not theme.show_nucleotide_labels:
+        seq_group.set("display", "none")
+        return
 
     missing_set = {str(n) for n in missing_res_numbers or []}
     phantom_set = phantom_positions or set()
 
     def _style_text(text_elem: etree._Element, pos: str) -> None:
         text_elem.set("font-family", "sans-serif")
+        text_elem.set("font-size", f"{theme.nucleotide_font_size:.3f}")
+        text_elem.set("font-weight", theme.nucleotide_text_weight)
+        text_elem.set("fill", theme.nucleotide_text_color)
+        text_elem.set("stroke", "none")
+        text_elem.set("stroke-width", "0")
         if int(pos) in phantom_set:
             text_elem.set("display", "none")
-        elif pos in missing_set:
+            return
+        if pos in missing_set:
             text_elem.set("fill", MISSING_TEXT_FILL)
-            text_elem.set("stroke", "none")
-            text_elem.set("stroke-width", "0")
         elif nucleotide_colors and pos in nucleotide_colors:
-            svg_color = color_to_svg(nucleotide_colors[pos])
-            text_elem.set("fill", svg_color)
-            text_elem.set("stroke", "none")
-            text_elem.set("stroke-width", "0")
+            svg_color = theme_color(nucleotide_colors[pos], theme)
+            if theme.apply_nucleotide_colors_to_circles:
+                text_elem.set(
+                    "fill",
+                    readable_text_fill(svg_color, theme.nucleotide_text_color),
+                )
+            else:
+                text_elem.set("fill", svg_color)
 
     for i, text_elem in enumerate(seq_group.findall(f"{{{SVG_NS}}}text")):
         _style_text(text_elem, str(i + 1))
@@ -1004,6 +1224,113 @@ def remove_backbone(main_group: etree._Element) -> None:
             parent.remove(element)
 
 
+_SVG_NUMBER_RE = re.compile(r"[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?")
+
+
+def _parse_svg_numbers(value: str) -> List[float]:
+    return [float(match.group(0)) for match in _SVG_NUMBER_RE.finditer(value)]
+
+
+def _map_nucleotide_colors(
+    nucleotide_colors: Optional[Dict[str, str]],
+    orig_to_new: List[int],
+) -> Optional[Dict[str, str]]:
+    """Re-key original-position colors onto phantom-inclusive positions."""
+    if not nucleotide_colors:
+        return nucleotide_colors
+    mapped: Dict[str, str] = {}
+    for key, color in nucleotide_colors.items():
+        try:
+            original_pos = int(key)
+        except (TypeError, ValueError):
+            continue
+        if 1 <= original_pos <= len(orig_to_new):
+            mapped[str(orig_to_new[original_pos - 1])] = color
+    return mapped
+
+
+def extract_rnaplot_backbone_edges(
+    main_group: etree._Element,
+    coords: List[Tuple[float, float]],
+) -> List[Tuple[int, int, Optional[str]]]:
+    """Extract backbone edges from RNAplot's SVG output.
+
+    Returns a list of ``(index_a, index_b, arc_d)`` tuples, where indices are
+    0-based positions into ``coords`` and ``arc_d`` is the original SVG path
+    command for curved RNApuzzler edges (``None`` for straight segments).
+    """
+    if not coords:
+        return []
+
+    cell_size = 5.0
+    grid: Dict[Tuple[int, int], List[int]] = {}
+    for idx, (x, y) in enumerate(coords):
+        key = (math.floor(x / cell_size), math.floor(y / cell_size))
+        grid.setdefault(key, []).append(idx)
+
+    def nearest_index(x: float, y: float) -> Optional[int]:
+        gx = math.floor(x / cell_size)
+        gy = math.floor(y / cell_size)
+        best_idx: Optional[int] = None
+        best_dist = float("inf")
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for idx in grid.get((gx + dx, gy + dy), ()):
+                    cx, cy = coords[idx]
+                    dist = (cx - x) ** 2 + (cy - y) ** 2
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_idx = idx
+        if best_idx is not None and best_dist <= 4.0:
+            return best_idx
+        # Fallback for unexpected coordinate shifts.
+        for idx, (cx, cy) in enumerate(coords):
+            dist = (cx - x) ** 2 + (cy - y) ** 2
+            if dist < best_dist:
+                best_dist = dist
+                best_idx = idx
+        return best_idx if best_dist <= 4.0 else None
+
+    edges: List[Tuple[int, int, Optional[str]]] = []
+    for element in main_group.iterdescendants():
+        if "backbone" not in class_tokens(element):
+            continue
+        tag = etree.QName(element).localname
+        if tag == "polyline":
+            numbers = _parse_svg_numbers(element.get("points") or "")
+            points = list(zip(numbers[0::2], numbers[1::2]))
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                idx_a = nearest_index(x1, y1)
+                idx_b = nearest_index(x2, y2)
+                if idx_a is not None and idx_b is not None and idx_a != idx_b:
+                    edges.append((idx_a, idx_b, None))
+        elif tag == "path":
+            d = element.get("d") or ""
+            numbers = _parse_svg_numbers(d)
+            if len(numbers) >= 4:
+                x1, y1 = numbers[0], numbers[1]
+                x2, y2 = numbers[-2], numbers[-1]
+                idx_a = nearest_index(x1, y1)
+                idx_b = nearest_index(x2, y2)
+                if idx_a is not None and idx_b is not None and idx_a != idx_b:
+                    has_arc = "A" in d or "a" in d
+                    edges.append((idx_a, idx_b, d if has_arc else None))
+        elif tag == "line":
+            try:
+                x1 = float(element.get("x1") or "0")
+                y1 = float(element.get("y1") or "0")
+                x2 = float(element.get("x2") or "0")
+                y2 = float(element.get("y2") or "0")
+            except ValueError:
+                continue
+            idx_a = nearest_index(x1, y1)
+            idx_b = nearest_index(x2, y2)
+            if idx_a is not None and idx_b is not None and idx_a != idx_b:
+                edges.append((idx_a, idx_b, None))
+
+    return edges
+
+
 def draw_backbone(
     main_group: etree._Element,
     seq_group: etree._Element,
@@ -1011,10 +1338,12 @@ def draw_backbone(
     strands: List[StrandInput],
     phantom_positions: Set[int],
     orig_to_new: List[int],
-    color: str = CANONICAL_BP_COLOR,
-    stroke_width: str = "1.5",
+    theme: ThemeSpec,
+    main_scale: float,
+    nucleotide_colors: Optional[Dict[str, str]] = None,
+    rnaplot_edges: Optional[List[Tuple[int, int, Optional[str]]]] = None,
 ) -> None:
-    """Draw backbone line segments within each strand."""
+    """Draw the backbone, preserving RNApuzzler arcs emitted by RNAplot."""
     children = list(main_group)
     try:
         insert_idx = children.index(seq_group)
@@ -1022,8 +1351,55 @@ def draw_backbone(
         insert_idx = len(children)
 
     backbone_group = etree.Element(f"{{{SVG_NS}}}g", attrib={"id": "backbone"})
-
+    local_width = theme.backbone_width
     phantom_set = phantom_positions or set()
+    seen_edges: set[Tuple[int, int]] = set()
+
+    def add_edge(ia: int, ib: int, arc_d: Optional[str]) -> None:
+        if ia < 0 or ia >= len(coords) or ib < 0 or ib >= len(coords):
+            return
+        pos_a = ia + 1
+        pos_b = ib + 1
+        if pos_a in phantom_set or pos_b in phantom_set or ia == ib:
+            return
+        edge_key = (min(ia, ib), max(ia, ib))
+        if edge_key in seen_edges:
+            return
+        seen_edges.add(edge_key)
+
+        color = theme.backbone_color
+        if theme.apply_nucleotide_colors_to_backbone and nucleotide_colors:
+            color_key = str(pos_a)
+            if color_key not in nucleotide_colors:
+                color_key = str(pos_b)
+            if color_key in nucleotide_colors:
+                color = theme_color(nucleotide_colors[color_key], theme)
+
+        if arc_d is not None:
+            path_d = arc_d
+        else:
+            x1, y1 = coords[ia]
+            x2, y2 = coords[ib]
+            path_d = f"M {x1:.5f},{y1:.5f} L {x2:.5f},{y2:.5f}"
+
+        etree.SubElement(
+            backbone_group,
+            f"{{{SVG_NS}}}path",
+            attrib={
+                "d": path_d,
+                "stroke": color,
+                "stroke-width": f"{local_width:.4f}",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "fill": "none",
+            },
+        )
+
+    for ia, ib, arc_d in rnaplot_edges or []:
+        add_edge(ia, ib, arc_d)
+
+    # Ensure every consecutive intra-strand pair has a backbone edge, even if
+    # RNAplot's output omitted it or used an unexpected format.
     cumulative = 0
     for strand in strands:
         length = len(strand["sequence"])
@@ -1032,31 +1408,7 @@ def draw_backbone(
             pos_b = orig_to_new[cumulative + intra]
             if pos_a in phantom_set or pos_b in phantom_set:
                 continue
-            idx_a = pos_a - 1
-            idx_b = pos_b - 1
-            if idx_a < 0 or idx_a >= len(coords):
-                continue
-            if idx_b < 0 or idx_b >= len(coords):
-                continue
-            x1, y1, x2, y2 = shorten_line(
-                coords[idx_a][0],
-                coords[idx_a][1],
-                coords[idx_b][0],
-                coords[idx_b][1],
-            )
-            etree.SubElement(
-                backbone_group,
-                f"{{{SVG_NS}}}line",
-                attrib={
-                    "x1": f"{x1:.3f}",
-                    "y1": f"{y1:.3f}",
-                    "x2": f"{x2:.3f}",
-                    "y2": f"{y2:.3f}",
-                    "stroke": color,
-                    "stroke-width": stroke_width,
-                    "fill": "none",
-                },
-            )
+            add_edge(pos_a - 1, pos_b - 1, None)
         cumulative += length
 
     if len(backbone_group) > 0:
@@ -1068,6 +1420,8 @@ def add_interaction_lines(
     seq_group: etree._Element,
     coords: List[Tuple[float, float]],
     interactions: List[PuzzlerInteraction],
+    theme: ThemeSpec,
+    main_scale: float,
 ) -> None:
     children = list(main_group)
     try:
@@ -1077,6 +1431,7 @@ def add_interaction_lines(
 
     interactions_group = etree.Element(f"{{{SVG_NS}}}g", attrib={"id": "interactions"})
     symbol_radius = SYMBOL_RADIUS
+    padding = LINE_PADDING if theme.draw_circles else 0.0
 
     placements: List[SymbolPlacement] = []
 
@@ -1091,14 +1446,23 @@ def add_interaction_lines(
 
         x1_orig, y1_orig = coords[idx_left]
         x2_orig, y2_orig = coords[idx_right]
-        x1, y1, x2, y2 = shorten_line(x1_orig, y1_orig, x2_orig, y2_orig)
-        svg_color = color_to_svg(interaction.color)
+        x1, y1, x2, y2 = shorten_line(
+            x1_orig, y1_orig, x2_orig, y2_orig, padding=padding
+        )
+        svg_color = theme_color(interaction.color, theme)
         symbol_stroke_width = str(max(1.0, float(interaction.stroke_width)))
-        line_stroke_width = interaction.stroke_width
 
         if interaction.is_canonical:
-            svg_color = CANONICAL_BP_COLOR
-            line_stroke_width = "1.5"
+            svg_color = theme.canonical_bp_color
+            local_line_width = theme.basepair_width
+        else:
+            try:
+                stroke_ratio = max(0.5, float(interaction.stroke_width) / 2.0)
+            except ValueError:
+                stroke_ratio = 1.0
+            local_line_width = theme.interaction_width * stroke_ratio
+
+        line_stroke_width = f"{local_line_width:.4f}"
 
         line_attrib: Dict[str, str] = {
             "x1": f"{x1:.3f}",
@@ -1108,6 +1472,7 @@ def add_interaction_lines(
             "stroke": svg_color,
             "fill": "none",
             "stroke-width": line_stroke_width,
+            "stroke-linecap": "round",
         }
 
         if interaction.dasharray:
@@ -1195,6 +1560,8 @@ def add_stacking_markers(
     seq_group: etree._Element,
     coords: List[Tuple[float, float]],
     stackings: List[PuzzlerStacking],
+    theme: ThemeSpec,
+    main_scale: float,
 ) -> None:
     if not stackings:
         return
@@ -1206,6 +1573,7 @@ def add_stacking_markers(
         insert_idx = len(children)
 
     stackings_group = etree.Element(f"{{{SVG_NS}}}g", attrib={"id": "stackings"})
+    padding = LINE_PADDING if theme.draw_circles else 0.0
 
     for stacking in stackings:
         idx_left = stacking.number_left - 1
@@ -1226,11 +1594,18 @@ def add_stacking_markers(
         ux = dx / dist
         uy = dy / dist
 
-        color = color_to_svg(stacking.color)
+        color = theme_color(stacking.color, theme)
         stroke_width = stacking.stroke_width
-        symbol_stroke_width = f"{max(1.0, float(stroke_width)):.3f}"
+        try:
+            stroke_ratio = max(0.5, float(stroke_width) / 2.5)
+        except ValueError:
+            stroke_ratio = 1.0
+        local_line_width = theme.interaction_width * stroke_ratio
+        line_stroke_width = f"{local_line_width:.4f}"
 
-        line_x1, line_y1, line_x2, line_y2 = shorten_line(x1, y1, x2, y2)
+        line_x1, line_y1, line_x2, line_y2 = shorten_line(
+            x1, y1, x2, y2, padding=padding
+        )
         etree.SubElement(
             stackings_group,
             f"{{{SVG_NS}}}line",
@@ -1240,7 +1615,8 @@ def add_stacking_markers(
                 "x2": f"{line_x2:.3f}",
                 "y2": f"{line_y2:.3f}",
                 "stroke": color,
-                "stroke-width": symbol_stroke_width,
+                "stroke-width": line_stroke_width,
+                "stroke-linecap": "round",
             },
         )
 
@@ -1300,8 +1676,14 @@ def add_nucleotide_circles(
     seq_group: etree._Element,
     coords: List[Tuple[float, float]],
     missing_res_numbers: List[int],
-    phantom_positions: Optional[Set[int]] = None,
+    phantom_positions: Optional[Set[int]],
+    theme: ThemeSpec,
+    main_scale: float,
+    nucleotide_colors: Optional[Dict[str, str]] = None,
 ) -> None:
+    if not theme.draw_circles:
+        return
+
     children = list(main_group)
     try:
         insert_idx = children.index(seq_group)
@@ -1311,18 +1693,30 @@ def add_nucleotide_circles(
     missing_set = set(missing_res_numbers)
     phantom_set = phantom_positions or set()
     circles_group = etree.Element(f"{{{SVG_NS}}}g", attrib={"id": "nucleotide-circles"})
+    local_width = theme.circle_stroke_width
 
     for i, (x, y) in enumerate(coords):
         if (i + 1) in phantom_set:
             continue
-        stroke = MISSING_CIRCLE_STROKE if (i + 1) in missing_set else CIRCLE_STROKE
+        fill = theme.circle_fill
+        stroke = theme.circle_stroke
+        if (i + 1) in missing_set:
+            stroke = MISSING_CIRCLE_STROKE
+        elif (
+            nucleotide_colors
+            and str(i + 1) in nucleotide_colors
+            and theme.apply_nucleotide_colors_to_circles
+        ):
+            svg_color = theme_color(nucleotide_colors[str(i + 1)], theme)
+            fill = svg_color
+            stroke = svg_color
         circle_attrib = {
             "cx": f"{x:.3f}",
             "cy": f"{y:.3f}",
             "r": f"{NUCLEOTIDE_RADIUS:.3f}",
-            "fill": CIRCLE_FILL,
+            "fill": fill,
             "stroke": stroke,
-            "stroke-width": CIRCLE_STROKE_WIDTH,
+            "stroke-width": f"{local_width:.4f}",
         }
         etree.SubElement(circles_group, f"{{{SVG_NS}}}circle", attrib=circle_attrib)
 
@@ -1362,9 +1756,11 @@ def postprocess_svg(
     nucleotide_colors: Optional[Dict[str, str]] = None,
     num_period: int = DEFAULT_NUM_PERIOD,
     labels: Optional[Dict[str, str]] = None,
-    draw_backbone_flag: bool = False,
+    draw_backbone_flag: bool = True,
+    theme: str = DEFAULT_THEME,
 ) -> str:
     root = etree.fromstring(svg_content.encode("utf-8"))
+    theme_spec = THEMES[theme.lower()]
 
     update_css_styles(root)
 
@@ -1374,28 +1770,69 @@ def postprocess_svg(
             "UTF-8"
         )
 
+    main_scale = get_main_group_scale(main_group)
     coords = extract_nucleotide_coords(root)
+    nucleotide_colors = _map_nucleotide_colors(nucleotide_colors, orig_to_new)
 
     seq_group = find_seq_group(main_group)
 
     if seq_group is not None:
         center_nucleotide_labels(
-            seq_group, nucleotide_colors, missing_res_numbers, phantom_positions
+            seq_group,
+            theme_spec,
+            nucleotide_colors,
+            missing_res_numbers,
+            phantom_positions,
         )
 
+    rnaplot_backbone_edges = (
+        extract_rnaplot_backbone_edges(main_group, coords)
+        if draw_backbone_flag
+        else []
+    )
     remove_rnaplot_base_pair_graphics(main_group)
     remove_backbone(main_group)
 
     if seq_group is not None and coords:
         if draw_backbone_flag:
             draw_backbone(
-                main_group, seq_group, coords, strands, phantom_positions, orig_to_new
+                main_group,
+                seq_group,
+                coords,
+                strands,
+                phantom_positions,
+                orig_to_new,
+                theme_spec,
+                main_scale,
+                nucleotide_colors,
+                rnaplot_backbone_edges,
             )
-        add_interaction_lines(main_group, seq_group, coords, interactions)
-        add_nucleotide_circles(
-            main_group, seq_group, coords, missing_res_numbers, phantom_positions
+        add_interaction_lines(
+            main_group,
+            seq_group,
+            coords,
+            interactions,
+            theme_spec,
+            main_scale,
         )
-        add_stacking_markers(main_group, seq_group, coords, stackings)
+        add_nucleotide_circles(
+            main_group,
+            seq_group,
+            coords,
+            missing_res_numbers,
+            phantom_positions,
+            theme_spec,
+            main_scale,
+            nucleotide_colors,
+        )
+        add_stacking_markers(
+            main_group,
+            seq_group,
+            coords,
+            stackings,
+            theme_spec,
+            main_scale,
+        )
         _add_nucleotide_numbers(
             main_group,
             seq_group,
@@ -1405,7 +1842,37 @@ def postprocess_svg(
             orig_to_new,
             labels,
             phantom_positions,
+            theme_spec,
+            main_scale,
         )
+
+    if (
+        seq_group is not None
+        and theme_spec.show_nucleotide_labels
+        and theme_spec.nucleotide_text_halo_color
+        and theme_spec.nucleotide_text_halo_width > 0
+    ):
+        halo_group = copy.deepcopy(seq_group)
+        halo_group.set("id", "nucleotide-halos")
+        halo_group.attrib.pop("display", None)
+        halo_color = theme_spec.nucleotide_text_halo_color
+        halo_width = theme_spec.nucleotide_text_halo_width
+        for text_elem in halo_group.iter():
+            if not isinstance(text_elem.tag, str) or etree.QName(
+                text_elem
+            ).localname != "text":
+                continue
+            text_elem.set("fill", halo_color)
+            text_elem.set("stroke", halo_color)
+            text_elem.set("stroke-width", f"{halo_width:.3f}")
+            text_elem.set("stroke-linejoin", "round")
+            text_elem.attrib.pop("paint-order", None)
+        children = list(main_group)
+        try:
+            halo_idx = children.index(seq_group)
+        except ValueError:
+            halo_idx = len(children)
+        main_group.insert(halo_idx, halo_group)
 
     remove_scripts(root)
     remove_background_rectangles(root)
@@ -1536,6 +2003,8 @@ def _add_nucleotide_numbers(
     orig_to_new: List[int],
     labels: Optional[Dict[str, str]] = None,
     phantom_positions: Optional[Set[int]] = None,
+    theme: Optional[ThemeSpec] = None,
+    main_scale: float = 1.0,
 ) -> None:
     """Draw tick lines and number labels at selected nucleotide positions."""
     numbers = _number_positions(strands, num_period, labels)
@@ -1559,6 +2028,8 @@ def _add_nucleotide_numbers(
         insert_idx = len(children)
 
     numbers_group = etree.Element(f"{{{SVG_NS}}}g", attrib={"id": "nucleotide-numbers"})
+    number_color = theme.number_color if theme is not None else NUMBER_COLOR
+    local_tick_width = theme.number_stroke_width if theme is not None else 1.0
 
     for global_pos, label_text in numbers:
         idx = global_pos - 1
@@ -1578,8 +2049,8 @@ def _add_nucleotide_numbers(
                 "y1": f"{tick_start_y:.3f}",
                 "x2": f"{tick_end_x:.3f}",
                 "y2": f"{tick_end_y:.3f}",
-                "stroke": NUMBER_COLOR,
-                "stroke-width": "1",
+                "stroke": number_color,
+                "stroke-width": f"{local_tick_width:.4f}",
             },
         )
         label_x = cx + nx * (NUCLEOTIDE_RADIUS + NUMBER_TICK_LENGTH + NUMBER_GAP)
@@ -1590,7 +2061,7 @@ def _add_nucleotide_numbers(
             attrib={
                 "x": f"{label_x:.3f}",
                 "y": f"{label_y:.3f}",
-                "fill": NUMBER_COLOR,
+                "fill": number_color,
                 "font-size": NUMBER_FONT_SIZE,
                 "font-weight": NUMBER_FONT_WEIGHT,
                 "font-family": "sans-serif",
@@ -1618,6 +2089,8 @@ def ensure_svg_viewbox(svg_content: str) -> str:
             h = float(h_str)
             if not root.get("viewBox"):
                 root.set("viewBox", f"0 0 {w} {h}")
+            root.set("width", f"{w * SVG_OUTPUT_SCALE:.2f}")
+            root.set("height", f"{h * SVG_OUTPUT_SCALE:.2f}")
             root.set("preserveAspectRatio", "xMidYMid meet")
         except ValueError:
             pass
@@ -1646,9 +2119,16 @@ def main() -> None:
             orig_to_new,
         ) = preprocess(data)
         svg_content = generate_rnapuzzler_svg(sequence, structure)
+        theme = (data.get("theme") or DEFAULT_THEME).lower()
+        theme_spec = THEMES[theme]
         nucleotide_colors = data.get("nucleotide_colors")
-        num_period = data.get("num_period", DEFAULT_NUM_PERIOD)
+        num_period = data.get("num_period")
+        if num_period is None:
+            num_period = theme_spec.default_num_period
         labels = data.get("num_labels")
+        draw_backbone_flag = data.get("draw_backbone")
+        if draw_backbone_flag is None:
+            draw_backbone_flag = True
         postprocessed = postprocess_svg(
             svg_content,
             data["strands"],
@@ -1660,7 +2140,8 @@ def main() -> None:
             nucleotide_colors,
             num_period=num_period,
             labels=labels,
-            draw_backbone_flag=data.get("draw_backbone", False),
+            draw_backbone_flag=draw_backbone_flag,
+            theme=theme,
         )
 
         with open("raw.svg", "w", encoding="utf-8") as f:
